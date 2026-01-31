@@ -1,1 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Happy 26th! Jump to 26</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      user-select: none;
+      overflow-x: hidden;
+    }
+    body {
+      min-height: 100vh;
+      min-height: -webkit-fill-available;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #fff;
+      padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 8px; color: #e94560; }
+    .sub { font-size: 0.9rem; opacity: 0.9; margin-bottom: 12px; }
+    #gameCanvas {
+      background: linear-gradient(180deg, #1a1a2e 0%, #16213e 100%);
+      border: 3px solid #e94560;
+      border-radius: 12px;
+      display: block;
+      width: 100%;
+      max-width: 600px;
+      height: auto;
+      touch-action: none;
+    }
+    .score-box {
+      margin-bottom: 12px;
+      font-size: 1.3rem;
+      font-weight: bold;
+      color: #e94560;
+    }
+    .hint { margin-top: 8px; font-size: 0.85rem; opacity: 0.8; }
+    .message {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.85);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      text-align: center;
+      padding: 20px;
+      z-index: 10;
+    }
+    .message.show { display: flex; }
+    .message h2 { font-size: 2rem; margin-bottom: 12px; color: #e94560; }
+    .message p { margin-bottom: 20px; font-size: 1.2rem; }
+    .message button {
+      padding: 14px 32px;
+      min-height: 48px;
+      font-size: 1.1rem;
+      background: #e94560;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: bold;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .message button:hover { background: #ff6b6b; }
+    .message button:active { background: #ff6b6b; }
+    .year-popup {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(233, 69, 96, 0.95);
+      color: #fff;
+      font-size: 2rem;
+      font-weight: bold;
+      padding: 16px 32px;
+      border-radius: 12px;
+      z-index: 5;
+      display: none;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+      animation: popIn 0.25s ease-out;
+    }
+    .year-popup.show { display: block; }
+    @keyframes popIn {
+      from { transform: translate(-50%, -50%) scale(0.8); opacity: 0; }
+      to { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="score-box">Attempt: <span id="attempts">1</span></div>
+  <div id="yearPopup" class="year-popup"></div>
+  <canvas id="gameCanvas" width="600" height="350"></canvas>
+  <p class="hint">Press SPACE or tap to jump</p>
+
+  <div id="startScreen" class="message show">
+    <h2>Ready?</h2>
+    <p>Jump over the obstacles. Reach 26 to celebrate! 🎉</p>
+    <button id="startBtn">Play</button>
+  </div>
+
+  <div id="winScreen" class="message">
+    <h2>🎉 HAPPY 26th BIRTHDAY bjboys 🎉</h2>
+    <p>Congratulations! You cleared all 26 obstacles. Have an amazing year!</p>
+    <button id="replayBtn">Play again</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const GRAVITY = 0.6;
+    const JUMP_FORCE = -16;
+    const OBSTACLE_SPEED = 2.5;
+    const OBSTACLE_SPAWN_INTERVAL = 150;
+    const TARGET_SCORE = 26;
+
+    let gameRunning = false;
+    let score = 0;
+    let frames = 0;
+    let yearPopupTimeout = null;
+    let attempts = 0;
+
+    // Sound (Web Audio API - no external files)
+    let audioCtx = null;
+    function getAudioContext() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      return audioCtx;
+    }
+    function playJumpSound() {
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') ctx.resume();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.setValueAtTime(280, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(420, ctx.currentTime + 0.08);
+      osc.type = 'sine';
+      gain.gain.setValueAtTime(0.15, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.12);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.12);
+    }
+    function playCelebrationSound() {
+      const ctx = getAudioContext();
+      if (ctx.state === 'suspended') ctx.resume();
+      const notes = [523.25, 659.25, 783.99, 1046.50];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.value = freq;
+        osc.type = 'sine';
+        const t = ctx.currentTime + i * 0.15;
+        gain.gain.setValueAtTime(0.2, t);
+        gain.gain.exponentialRampToValueAtTime(0.01, t + 0.25);
+        osc.start(t);
+        osc.stop(t + 0.25);
+      });
+    }
+
+    const player = {
+      x: 80,
+      y: 0,
+      width: 40,
+      height: 50,
+      velY: 0,
+      groundY: canvas.height - 80,
+    };
+    player.y = player.groundY;
+
+    const playerImg = new Image();
+    playerImg.src = 'character.png';
+
+    let obstacles = [];
+
+    function drawGround() {
+      const groundY = canvas.height - 50;
+      ctx.fillStyle = '#16213e';
+      ctx.fillRect(0, groundY, canvas.width, 50);
+      ctx.fillStyle = '#e94560';
+      ctx.fillRect(0, groundY, canvas.width, 6);
+    }
+
+    function drawPlayer() {
+      const px = player.x;
+      const py = player.y;
+      const w = player.width;
+      const h = player.height;
+      ctx.save();
+      if (playerImg.complete && playerImg.naturalWidth > 0) {
+        ctx.drawImage(playerImg, px, py, w, h);
+      } else {
+        // fallback: simple placeholder until photo loads
+        ctx.fillStyle = '#ffdbac';
+        ctx.beginPath();
+        ctx.arc(px + w / 2, py + 14, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#e94560';
+        ctx.fillRect(px + w / 2 - 10, py + 26, 20, 18);
+      }
+      ctx.restore();
+    }
+
+    function spawnObstacle() {
+      const height = 28 + Math.random() * 28;
+      obstacles.push({
+        x: canvas.width,
+        y: canvas.height - 50 - height,
+        width: 28,
+        height,
+      });
+    }
+
+    function drawObstacles() {
+      ctx.fillStyle = '#0f3460';
+      obstacles.forEach(o => {
+        ctx.fillRect(o.x, o.y, o.width, o.height);
+        ctx.strokeStyle = '#e94560';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(o.x, o.y, o.width, o.height);
+      });
+    }
+
+    function collision(a, b) {
+      return a.x < b.x + b.width &&
+             a.x + a.width > b.x &&
+             a.y < b.y + b.height &&
+             a.y + a.height > b.y;
+    }
+
+    // Tighter hitbox = only die on a clear hit (not when you barely clip)
+    function playerHitbox() {
+      const padX = 10;
+      const padY = 8;
+      return {
+        x: player.x + padX,
+        y: player.y + padY,
+        width: player.width - padX * 2,
+        height: player.height - padY * 2,
+      };
+    }
+
+    function jump() {
+      if (!gameRunning || player.y < player.groundY) return;
+      player.velY = JUMP_FORCE;
+      playJumpSound();
+    }
+
+    function gameLoop() {
+      if (!gameRunning) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawGround();
+
+      player.velY += GRAVITY;
+      player.y += player.velY;
+      if (player.y >= player.groundY) {
+        player.y = player.groundY;
+        player.velY = 0;
+      }
+      drawPlayer();
+
+      frames++;
+      if (frames % OBSTACLE_SPAWN_INTERVAL === 0) {
+        spawnObstacle();
+      }
+
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        obstacles[i].x -= OBSTACLE_SPEED;
+        if (obstacles[i].x + obstacles[i].width < 0) {
+          obstacles.shift();
+          score++;
+          // Show "X year(s) old" popup
+          const popup = document.getElementById('yearPopup');
+          popup.textContent = score === 1 ? '1 year old' : score + ' years old';
+          popup.classList.add('show');
+          if (yearPopupTimeout) clearTimeout(yearPopupTimeout);
+          yearPopupTimeout = setTimeout(() => {
+            popup.classList.remove('show');
+            yearPopupTimeout = null;
+          }, 1200);
+          if (score >= TARGET_SCORE) {
+            if (yearPopupTimeout) clearTimeout(yearPopupTimeout);
+            document.getElementById('yearPopup').classList.remove('show');
+            gameRunning = false;
+            playCelebrationSound();
+            document.getElementById('winScreen').classList.add('show');
+            return;
+          }
+        } else if (collision(playerHitbox(), obstacles[i])) {
+          gameRunning = false;
+          setTimeout(startGame, 0);
+          return;
+        }
+      }
+      drawObstacles();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    function startGame() {
+      document.getElementById('startScreen').classList.remove('show');
+      document.getElementById('winScreen').classList.remove('show');
+      document.getElementById('yearPopup').classList.remove('show');
+      if (yearPopupTimeout) clearTimeout(yearPopupTimeout);
+      yearPopupTimeout = null;
+      attempts++;
+      document.getElementById('attempts').textContent = attempts;
+      score = 0;
+      frames = 0;
+      obstacles = [];
+      player.y = player.groundY;
+      player.velY = 0;
+      gameRunning = true;
+      gameLoop();
+    }
+
+    document.getElementById('startBtn').addEventListener('click', startGame);
+    document.getElementById('replayBtn').addEventListener('click', startGame);
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!gameRunning && !document.getElementById('startScreen').classList.contains('show')) return;
+        if (document.getElementById('startScreen').classList.contains('show')) startGame();
+        else jump();
+      }
+    });
+    canvas.addEventListener('click', () => {
+      if (gameRunning) jump();
+    });
+
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (gameRunning) jump();
+      else if (document.getElementById('startScreen').classList.contains('show'))
+        startGame();
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+    document.body.addEventListener('touchmove', (e) => {
+      if (e.target === canvas) e.preventDefault();
+    }, { passive: false });
+  </script>
+</body>
+</html>
 
